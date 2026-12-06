@@ -270,10 +270,11 @@
   .ftlabel { font-size: calc((5cqw) * var(--ts, 1)); text-align: center; }
   .ftarrow { color: #f08a24; font-size: 7cqw; }
   /* カード */
-  .cgrid { position: absolute; inset: 4cqw; display: grid; grid-template-columns: repeat(var(--cols), 1fr); grid-template-rows: repeat(var(--rows), 1fr); }
-  .ccell { border: .25cqw dashed #c4c4c4; display: flex; align-items: center; justify-content: center; padding: 1.6cqw; margin: -.125cqw; }
-  .card { width: 100%; height: 100%; background: var(--bg); border: .9cqw solid var(--c); border-radius: 3cqw; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1cqw; }
-  .card .ibox { --s: calc(var(--cw) * 0.6); border: none; background: transparent; }
+  .cgrid { position: absolute; inset: 4cqw; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows), minmax(0, 1fr)); }
+  .ccell { border: .25cqw dashed #c4c4c4; display: flex; align-items: center; justify-content: center; padding: 1.6cqw; margin: -.125cqw; min-width: 0; min-height: 0; }
+  .card { width: 100%; height: 100%; background: var(--bg); border: .9cqw solid var(--c); border-radius: 3cqw; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1cqw; overflow: hidden; min-height: 0; }
+  /* --sh：なまえ が 2ぎょう いじょう の とき え を ちいさく する（fitCards） */
+  .card .ibox { --s: calc(var(--cw) * 0.6 * var(--sh, 1)); border: none; background: transparent; flex: none; }
   .clabel { font-size: calc((calc(var(--cw) * 0.11)) * var(--ts, 1)); text-align: center; line-height: 1.2; padding: 0 1cqw; }
 
   /* シール ようし */
@@ -290,11 +291,11 @@
 
   /* ハードケース よう の おおきさ */
   .sz-b8 .ccell { margin: 0; }  /* てんせん の わくが ちょうど 64×91mm に なる よう かさねない */
-  .sz-b8 .card .ibox { --s: calc(var(--cw) * 0.74); }
+  .sz-b8 .card .ibox { --s: calc(var(--cw) * 0.74 * var(--sh, 1)); }
   .sz-b8 .clabel { font-size: calc(var(--cw) * 0.13 * var(--ts, 1)); }
   .sz-a4 .ccell { border: none; margin: 0; padding: 6cqw; }
   .sz-a4 .card { border-width: 1.6cqw; border-radius: 5cqw; gap: 4cqw; }
-  .sz-a4 .card .ibox { --s: 60cqw; }
+  .sz-a4 .card .ibox { --s: calc(60cqw * var(--sh, 1)); }
   .sz-a4 .clabel { font-size: calc(11cqw * var(--ts, 1)); }
   .sz-a4 .wcard .ibox { --s: 55cqw; }
   /* もじカード */
@@ -810,7 +811,40 @@
       h += `<clipPath id="${id}"><ellipse ${e}/></clipPath><image href="${esc(state.face)}" x="${g.cx - g.rx}" y="${g.cy - g.ry}" width="${2 * g.rx}" height="${2 * g.ry}" clip-path="url(#${id})" preserveAspectRatio="xMidYMid slice"/>`
         + `<ellipse ${e} fill="none" stroke="#7b3845" stroke-width="1"/>${g.fg ? img(g.fg) : ''}`;
     }
-    return `<svg class="ic-svg scene-svg" viewBox="0 0 100 100" aria-hidden="true">${h}</svg>`;
+    return `<svg class="ic-svg scene-svg" data-scene="${v}" viewBox="0 0 100 100" aria-hidden="true">${h}</svg>`;
+  }
+  // PDF を つくる まえに、じぶんの かお の え を 1まい の がぞう に やきつける
+  // （PDF の ぶひん が、え の なかの しゃしん を よみこむ まえに うつして しまう ことが ある ため）
+  async function flattenScenes(root) {
+    const load = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+    const made = {};
+    for (const svg of [...root.querySelectorAll('svg.scene-svg[data-scene]')]) {
+      const v = svg.dataset.scene, g = GEM[v];
+      if (!g) continue;
+      if (!made[v]) {
+        const S = 600, k = S / 100, c = document.createElement('canvas');
+        c.width = c.height = S;
+        const x = c.getContext('2d');
+        x.drawImage(await load(g.base), 0, 0, S, S);
+        if (state.face) {
+          const f = await load(state.face), bw = 2 * g.rx * k, bh = 2 * g.ry * k, sc = Math.max(bw / f.width, bh / f.height);
+          x.save();
+          x.beginPath(); x.ellipse(g.cx * k, g.cy * k, g.rx * k, g.ry * k, 0, 0, Math.PI * 2); x.clip();
+          x.drawImage(f, g.cx * k - (f.width * sc) / 2, g.cy * k - (f.height * sc) / 2, f.width * sc, f.height * sc);
+          x.restore();
+          x.beginPath(); x.ellipse(g.cx * k, g.cy * k, g.rx * k, g.ry * k, 0, 0, Math.PI * 2);
+          x.strokeStyle = '#7b3845'; x.lineWidth = k; x.stroke();
+          if (g.fg) x.drawImage(await load(g.fg), 0, 0, S, S);
+        }
+        made[v] = c.toDataURL('image/png');
+      }
+      const img = document.createElement('img');
+      img.className = svg.getAttribute('class');
+      img.alt = '';
+      img.src = made[v];
+      try { await img.decode(); } catch (e) { /* そのまま つかう */ }
+      svg.replaceWith(img);
+    }
   }
   function sceneSvg(v) {
     // しさく の 線の え など、いまは ない え の とき
@@ -1076,10 +1110,23 @@
     return { orient: 'portrait', html };
   }
   const PAGES = { schedule: schedulePages, steps: stepsPages, voice: voicePages, firstThen: firstThenPages, feel: feelPages, change: changePages, reward: rewardPages, cards: (d) => cardPages(d), label: labelPages, words: wordPages };
+  // カードの なまえ が 2ぎょう いじょう に なったら、え を すこし ちいさく して カードに おさめる
+  function fitCards(root) {
+    root.querySelectorAll('.card').forEach((c) => {
+      const l = c.querySelector('.clabel');
+      if (!l) return;
+      const fs = parseFloat(getComputedStyle(l).fontSize), h = l.getBoundingClientRect().height;
+      if (!fs || !h) return;  // みえて いない ときは はかれない
+      const lines = Math.round(h / (fs * 1.2));
+      c.style.setProperty('--sh', lines >= 3 ? '0.6' : lines === 2 ? '0.78' : '1');
+    });
+  }
+  window.addEventListener('beforeprint', () => fitCards(previewEl));
   function renderPreview() {
     const r = PAGES[state.tab](state[state.tab]);
     previewEl.className = 'preview ' + lookClass();
     previewEl.innerHTML = r.html;
+    fitCards(previewEl);
     $('#pagesize').textContent = `@page { size: A4 ${r.orient}; margin: 0; }`;
   }
 
@@ -1943,6 +1990,7 @@
     $('#kids').hidden = v !== 'kids';
     $('#makeBar').hidden = v !== 'make';
     $('#makeMain').hidden = v !== 'make';
+    if (v === 'make') fitCards(previewEl);
     if (v === 'kids') { renderKids(); renderSpeakToggles(); }
     say('');
     window.scrollTo(0, 0);
@@ -2000,6 +2048,7 @@
     const box = $('#showIn');
     box.className = 'showin ' + r.orient + ' ' + lookClass();
     box.innerHTML = r.html;
+    requestAnimationFrame(() => fitCards(box));
     // ✔ は その ひ だけ（ひが かわったら けす）
     const today = isoDate(new Date());
     if (state.doneDate !== today) { state.done = []; state.doneDate = today; persist(); }
@@ -2273,6 +2322,8 @@
     document.body.appendChild(box);
     try {
       if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      fitCards(box);
+      await flattenScenes(box);
       const out = [];
       for (const pg of box.querySelectorAll('.page')) {
         pg.style.cssText += `;width:${W}px;height:${H}px;max-width:none;aspect-ratio:auto;margin:0;box-shadow:none;border-radius:0;`;
